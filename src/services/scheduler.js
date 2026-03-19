@@ -3,6 +3,7 @@ import { getAllSubscriptions } from '../data/subscriptions.js';
 import { getCurrentTimeInTimezone, MS_PER_HOUR, MS_PER_DAY, getTimezoneMidnightTimestamp } from '../core/time.js';
 import { formatNotificationContent, shouldTriggerReminder } from './notify/reminder.js';
 import { sendNotificationToAllChannels } from './notify/index.js';
+import { executeSubscriptionWebhook } from './notify/curlExecutor.js';
 import { lunarCalendar, lunarBiz } from '../core/lunar.js';
 
 async function saveSchedulerStatus(env, status) {
@@ -203,6 +204,18 @@ async function checkExpiringSubscriptions(env) {
           console.log(`[定时任务] ${status.reason}`);
         } else {
           console.log(`[定时任务] 发送 ${dedupeResult.deduped.length} 条提醒通知（去重跳过 ${dedupeResult.skipped} 条）`);
+
+          for (const subscription of dedupeResult.deduped) {
+            if (subscription.webhookUrl) {
+              try {
+                const webhookResult = await executeSubscriptionWebhook(subscription);
+                console.log(`[定时任务] Webhook 执行 ${subscription.name}: ${webhookResult.success ? '成功' : '失败'}`);
+              } catch (webhookError) {
+                console.error(`[定时任务] Webhook 执行异常 ${subscription.name}:`, webhookError);
+              }
+            }
+          }
+
           const commonContent = formatNotificationContent(dedupeResult.deduped, config);
           const sendResult = await sendNotificationToAllChannels('订阅到期/续费提醒', commonContent, config, '[定时任务]');
           status.sent = true;
