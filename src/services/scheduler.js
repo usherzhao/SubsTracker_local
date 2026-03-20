@@ -205,18 +205,45 @@ async function checkExpiringSubscriptions(env) {
         } else {
           console.log(`[定时任务] 发送 ${dedupeResult.deduped.length} 条提醒通知（去重跳过 ${dedupeResult.skipped} 条）`);
 
+          const webhookResults = [];
           for (const subscription of dedupeResult.deduped) {
             if (subscription.webhookUrl) {
               try {
                 const webhookResult = await executeSubscriptionWebhook(subscription);
                 console.log(`[定时任务] Webhook 执行 ${subscription.name}: ${webhookResult.success ? '成功' : '失败'}`);
+                webhookResults.push({
+                  subscriptionName: subscription.name,
+                  result: webhookResult
+                });
               } catch (webhookError) {
                 console.error(`[定时任务] Webhook 执行异常 ${subscription.name}:`, webhookError);
+                webhookResults.push({
+                  subscriptionName: subscription.name,
+                  result: { success: false, error: webhookError.message || '执行异常' }
+                });
               }
             }
           }
 
-          const commonContent = formatNotificationContent(dedupeResult.deduped, config);
+          let commonContent = formatNotificationContent(dedupeResult.deduped, config);
+
+          if (webhookResults.length > 0) {
+            commonContent += '\n\n--- Webhook 执行结果 ---';
+            for (const wr of webhookResults) {
+              if (wr.result.success) {
+                commonContent += `\n${wr.subscriptionName}: 成功`;
+              } else {
+                commonContent += `\n${wr.subscriptionName}: 失败 - ${wr.result.error || '未知错误'}`;
+                if (wr.result.responseBody) {
+                  const bodyStr = typeof wr.result.responseBody === 'string'
+                    ? wr.result.responseBody
+                    : JSON.stringify(wr.result.responseBody);
+                  commonContent += `\n  响应: ${bodyStr.substring(0, 200)}${bodyStr.length > 200 ? '...' : ''}`;
+                }
+              }
+            }
+          }
+
           const sendResult = await sendNotificationToAllChannels('订阅到期/续费提醒', commonContent, config, '[定时任务]');
           status.sent = true;
           status.sendResult = sendResult;
